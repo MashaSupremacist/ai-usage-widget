@@ -39,7 +39,7 @@ namespace UsageWidget
             Controls.AddRange(new Control[] { caption, provider, status, connect, cancel }); AcceptButton = connect; CancelButton = cancel;
             provider.SelectedIndexChanged += delegate {
                 connect.Text = provider.SelectedIndex == 2 ? "Connect" : "Sign in";
-                status.Text = provider.SelectedIndex == 2 ? "Uses the account already signed in to Antigravity. Keep Antigravity running."
+                status.Text = provider.SelectedIndex == 2 ? "Reads every open Antigravity window. For another account, open a second window with its own profile, sign in there, then Connect."
                     : provider.SelectedIndex == 3 ? "Sign in at cursor.com in your browser. No Cursor app needed; if Cursor is installed, its account also appears automatically."
                     : "Sign in to the account you want to add in your browser.";
             };

@@ -42,7 +42,7 @@ Claude is orange, Codex blue, Antigravity teal and Cursor silver. Bars and numbe
 ## Using it
 
 - **Pin:** keeps the window on top. Drag the title bar to move it.
-- **··· → Add account:** add another Claude Code or Codex login. These use the official CLI's own browser sign-in, each in its own profile folder. **Cursor (browser sign-in)** opens cursor.com, using the same PKCE sign-in as the Cursor app, so you don't need the Cursor app installed. **Antigravity (current sign-in)** uses the account already signed in to Antigravity.
+- **··· → Add account:** add another Claude Code or Codex login. These use the official CLI's own browser sign-in, each in its own profile folder. **Cursor (browser sign-in)** opens cursor.com, using the same PKCE sign-in as the Cursor app, so you don't need the Cursor app installed. **Antigravity (current sign-in)** reads every open Antigravity window. For a second Antigravity account, start another window with its own profile, for example `Antigravity.exe --user-data-dir="%APPDATA%\Antigravity-Account2"`, and sign in there. That account then gets its own AGY row.
   <br><img src="screenshots/add-account.png" alt="Add account dialog with Cursor browser sign-in selected" width="352">
 - **Right-click any subscription → Move to top / Move up / Move down / Move to bottom:** reorder the list. The order is remembered.
 - **Right-click → Remove subscription:** hides an automatically detected row; bring it back with **··· → Show removed subscriptions**. For an account you added, it deletes the widget's saved sign-in for that account. It asks first.

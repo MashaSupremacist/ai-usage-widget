@@ -531,6 +531,14 @@ namespace UsageWidget
                     Check(list.ContentHeight > list.Height && form.ClientSize == new Size(340 * form.DeviceDpi / 96, 256 * form.DeviceDpi / 96), "Three providers do not scroll in the fixed window");
                 }
             });
+            Run("a second Antigravity account gets its own saved row", () => {
+                var settings = WidgetSettings.Parse("{\"AntigravityAccounts\":[\"antigravity:" + new string('b', 64) + "\",\"bad\",null]}");
+                Check(settings.AntigravityAccounts.Count == 1, "Saved Antigravity accounts were not cleaned");
+                using (var form = new WidgetForm(settings)) {
+                    var rows = Descendants(form).OfType<Label>().Count(l => l.Text == "AGY");
+                    Check(rows == 2, "Second Antigravity account has no row");
+                }
+            });
             Run("an added Cursor account gets its own monthly row", () => {
                 using (var form = new WidgetForm(new WidgetSettings())) {
                     var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;

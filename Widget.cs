@@ -21,6 +21,8 @@ namespace UsageWidget
         public int Left = Int32.MinValue, Top = Int32.MinValue;
         // Row keys ("claude", "codex", "antigravity", "cursor", "account:<id>") in display order, and built-in rows the user removed.
         public List<string> Order = new List<string>(), Hidden = new List<string>();
+        // Extra Antigravity accounts (hashed identities) seen in other Antigravity windows; each keeps its own row.
+        public List<string> AntigravityAccounts = new List<string>();
         internal string FilePath = null;
         public static string Folder { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AIUsageWidget"); } }
         public static WidgetSettings Parse(string text)
@@ -31,6 +33,7 @@ namespace UsageWidget
                 result.Transparency = Math.Max(0, Math.Min(100, result.Transparency));
                 result.Order = (result.Order ?? new List<string>()).Where(k => !String.IsNullOrEmpty(k)).Distinct().Take(256).ToList();
                 result.Hidden = (result.Hidden ?? new List<string>()).Where(k => !String.IsNullOrEmpty(k)).Distinct().Take(256).ToList();
+                result.AntigravityAccounts = (result.AntigravityAccounts ?? new List<string>()).Where(k => k != null && System.Text.RegularExpressions.Regex.IsMatch(k, "^antigravity:[0-9a-f]{64}$")).Distinct().Take(16).ToList();
                 return result;
             }
             catch (ArgumentException) { return new WidgetSettings(); }
@@ -255,7 +258,7 @@ namespace UsageWidget
             public PictureBox Logo;
             public int TopLogical, HeightLogical;
             public DateTimeOffset NextIdentityCheck;
-            public string CacheIdentity, CachePath;
+            public string CacheIdentity, CachePath, AgyIdentity;
             public AccountProfile Source;
             public ProfileState ProfileCache = new ProfileState();
             public ContextMenuStrip AccountMenu;
@@ -300,6 +303,7 @@ namespace UsageWidget
             codex = AddProvider(true, "CODEX", Blue, 114);
             antigravity = AddProvider(false, "AGY", Teal, 0); antigravity.Antigravity = true;
             antigravity.CachePath = Path.Combine(WidgetSettings.Folder, "antigravity-usage.json");
+            foreach (var identity in settings.AntigravityAccounts) AddAntigravityRow(identity);
             if (CursorClient.DesktopInstalled) {
                 var cursor = AddProvider(false, "CURSOR", Silver, 0); cursor.Cursor = true;
                 cursor.CachePath = Path.Combine(WidgetSettings.Folder, "cursor-usage.json");
@@ -354,8 +358,28 @@ namespace UsageWidget
             view.AccountMenu.Items.Insert(0, new ToolStripMenuItem("Reconnect account", null, async delegate { await ShowAccountDialogAsync(source); }));
             ApplySavedOrder(); LayoutMeters(); return view;
         }
+        ProviderView AddAntigravityRow(string identity)
+        {
+            var view = AddProvider(false, "AGY", Teal, 0); view.Antigravity = true; view.AgyIdentity = identity;
+            view.CachePath = Path.Combine(WidgetSettings.Folder, "antigravity-usage-" + identity.Substring("antigravity:".Length, 16) + ".json");
+            ApplySavedOrder(); return view;
+        }
+        // Finds this row's Antigravity window. The main row also gives each newly seen account its own row.
+        async Task<AntigravityConnection> ConnectAntigravityAsync(ProviderView view)
+        {
+            var found = await Task.Run(() => AntigravityClient.ConnectAllAsync(cancellation.Token));
+            var pick = AntigravityClient.Pick(found, view.AgyIdentity, view.CacheIdentity ?? UsageCache.SavedIdentity(view.CachePath), settings.AntigravityAccounts);
+            if (view.AgyIdentity == null && !closing)
+                foreach (var other in found.Where(c => (pick == null || c.Identity != pick.Identity) && !settings.AntigravityAccounts.Contains(c.Identity)).ToList())
+                {
+                    settings.AntigravityAccounts.Add(other.Identity); SaveSettings();
+                    var row = AddAntigravityRow(other.Identity); LayoutMeters(); var task = RefreshAsync(row, true);
+                }
+            if (pick == null) throw new UsageException(view.AgyIdentity != null ? "Open this account's Antigravity window to connect" : "Open Antigravity to connect");
+            return pick;
+        }
         internal string AccountStorePath = null;
-        static string RowKey(ProviderView view) { return view.Source != null ? "account:" + view.Source.Id : view.Antigravity ? "antigravity" : view.Cursor ? "cursor" : view.Codex ? "codex" : "claude"; }
+        static string RowKey(ProviderView view) { return view.Source != null ? "account:" + view.Source.Id : view.AgyIdentity ?? (view.Antigravity ? "antigravity" : view.Cursor ? "cursor" : view.Codex ? "codex" : "claude"); }
         bool IsHidden(ProviderView view) { return settings.Hidden.Contains(RowKey(view)); }
         List<ProviderView> ShownRows() { return providers.Where(v => !IsHidden(v)).ToList(); }
         static IEnumerable<Control> RowControls(ProviderView view)
@@ -674,7 +698,7 @@ namespace UsageWidget
                 Credentials credentials = null; AntigravityConnection connection = null; string identity;
                 string home = view.Source == null ? null : view.Source.ConfigDirectory;
                 Func<Credentials> read = () => view.Cursor ? CursorClient.ReadCredentials(home) : view.Codex ? UsageClient.ReadCredentials(true, home) : UsageClient.ReadClaudeCredentials(home);
-                if (view.Antigravity) { connection = await Task.Run(() => AntigravityClient.ConnectAsync(cancellation.Token)); identity = connection.Identity; }
+                if (view.Antigravity) { connection = await ConnectAntigravityAsync(view); identity = connection.Identity; }
                 else {
                     credentials = await Task.Run(read);
                     credentials.Profile = view.ProfileCache; identity = credentials.Identity;
@@ -692,7 +716,7 @@ namespace UsageWidget
                 var result = view.Antigravity ? await Task.Run(() => AntigravityClient.FetchAsync(connection, cancellation.Token)) : view.Cursor ? await Task.Run(() => CursorClient.FetchAsync(credentials, cancellation.Token)) : await Task.Run(() => UsageClient.FetchAsync(view.Codex, credentials, cancellation.Token));
                 credentialsRead = false;
                 string currentIdentity;
-                if (view.Antigravity) currentIdentity = (await Task.Run(() => AntigravityClient.ConnectAsync(cancellation.Token))).Identity;
+                if (view.Antigravity) currentIdentity = (await ConnectAntigravityAsync(view)).Identity;
                 else currentIdentity = (await Task.Run(read)).Identity;
                 credentialsRead = true;
                 if (closing) return;

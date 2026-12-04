@@ -87,6 +87,39 @@ namespace UsageWidget
             string token = matches[0].Groups[1].Success ? matches[0].Groups[1].Value : matches[0].Groups[2].Value;
             return token.Length > 0 && token.Length <= 512 && !token.Any(c => Char.IsControl(c) || Char.IsWhiteSpace(c)) ? token : null;
         }
+        internal static string DaemonToken(string json, int pid, out int port)
+        {
+            port = 0;
+            try
+            {
+                var value = UsageParser.Json(json);
+                if (UsageParser.Number(UsageParser.Get(value, "pid")) != pid) return null;
+                double https = UsageParser.Number(UsageParser.Get(value, "httpsPort"));
+                if (https < 1 || https > 65535 || https != Math.Truncate(https)) return null;
+                string token = UsageParser.Get(value, "csrfToken") as string;
+                if (String.IsNullOrEmpty(token) || token.Length > 512 || token.Any(c => Char.IsControl(c) || Char.IsWhiteSpace(c))) return null;
+                port = (int)https; return token;
+            }
+            catch (InvalidDataException) { return null; }
+            catch (ArgumentException) { return null; }
+            catch (InvalidOperationException) { return null; }
+        }
+        static string ReadDaemonFile(int pid, DateTime startedUtc, out int port)
+        {
+            port = 0;
+            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity", "daemon");
+            if (!Directory.Exists(folder)) return null;
+            // Newest first; a file older than the process belongs to an earlier process that had the same id.
+            foreach (var file in new DirectoryInfo(folder).GetFiles("hub_*.json").OrderByDescending(f => f.LastWriteTimeUtc))
+            {
+                if (file.LastWriteTimeUtc < startedUtc.AddSeconds(-5)) break;
+                if (file.Length > 4096) continue;
+                try { string token = DaemonToken(File.ReadAllText(file.FullName), pid, out port); if (token != null) return token; }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            return null;
+        }
         static List<int> ListeningPorts(int pid)
         {
             int size = 0;
@@ -142,14 +175,21 @@ namespace UsageWidget
                 string path = source["ExecutablePath"] as string;
                 if (!IsNativeExecutablePath(path) || !File.Exists(path)) continue;
                 string token = ReadCsrf(source["CommandLine"] as string);
-                if (token == null) continue;
                 int pid = Convert.ToInt32(source["ProcessId"], CultureInfo.InvariantCulture);
                 try
                 {
                     using (var process = Process.GetProcessById(pid))
                     {
                         long started = process.StartTime.ToUniversalTime().Ticks;
-                        foreach (int port in ListeningPorts(pid))
+                        var ports = ListeningPorts(pid);
+                        if (token == null)
+                        {
+                            // Antigravity 2.38+ passes the token over stdin and records it in ~/.gemini/antigravity/daemon/hub_<port>.json.
+                            int port; token = ReadDaemonFile(pid, process.StartTime.ToUniversalTime(), out port);
+                            if (token == null || !ports.Contains(port)) continue;
+                            ports = new List<int> { port };
+                        }
+                        foreach (int port in ports)
                         {
                             var candidate = new AntigravityConnection(pid, path, started, port, token);
                             if (SameProcess(candidate)) connections.Add(candidate);
@@ -164,23 +204,39 @@ namespace UsageWidget
         }
         public static async Task<AntigravityConnection> ConnectAsync(CancellationToken cancellation)
         {
+            return (await ConnectAllAsync(cancellation).ConfigureAwait(false))[0];
+        }
+        // Each Antigravity window started with its own --user-data-dir runs its own language server and sign-in.
+        // A row takes only its own account's window. A main row with no account yet takes the first unpinned one.
+        internal static AntigravityConnection Pick(IList<AntigravityConnection> found, string pinned, string preferred, ICollection<string> claimed)
+        {
+            string own = pinned ?? preferred;
+            if (own != null) return found.FirstOrDefault(c => c.Identity == own);
+            return found.FirstOrDefault(c => !claimed.Contains(c.Identity));
+        }
+        // Every running window whose account answered, one per account; throws when none did.
+        public static async Task<List<AntigravityConnection>> ConnectAllAsync(CancellationToken cancellation)
+        {
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
             {
                 deadline.CancelAfter(8000);
                 try
                 {
                     var connections = await Task.Run(() => Discover(deadline.Token), deadline.Token).ConfigureAwait(false);
-                    UsageException failure = null;
+                    UsageException failure = null; var result = new List<AntigravityConnection>();
                     foreach (var connection in connections)
                     {
+                        // A server listens on several ports; the first that answers stands for its process.
+                        if (result.Any(c => c.ProcessId == connection.ProcessId)) continue;
                         try
                         {
                             ApplyUserStatus(connection, await ReadAsync(connection, StatusMethod, StatusBody, deadline.Token).ConfigureAwait(false));
-                            return connection;
+                            if (!result.Any(c => c.Identity == connection.Identity)) result.Add(connection);
                         }
                         catch (UsageException error) { failure = error; }
                         catch (InvalidDataException) { failure = new UsageException("Antigravity account is unavailable; check its sign-in"); }
                     }
+                    if (result.Count > 0) return result;
                     throw failure ?? new UsageException("Open Antigravity to connect");
                 }
                 catch (OperationCanceledException) { cancellation.ThrowIfCancellationRequested(); throw new UsageException("Antigravity connection timed out"); }

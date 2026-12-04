@@ -31,6 +31,26 @@ namespace UsageWidget
         }
         public static void Run(Action<string, Action> run, Action<bool, string> check)
         {
+            run("Antigravity 2.38 token is read from its daemon file for the same process", () => {
+                string json = "{\"pid\":30660,\"httpsPort\":63686,\"httpPort\":63687,\"lsVersion\":\"2.38.0\",\"csrfToken\":\"fixture-token\"}";
+                int port;
+                check(AntigravityClient.DaemonToken(json, 30660, out port) == "fixture-token" && port == 63686, "Daemon token was not read");
+                check(AntigravityClient.DaemonToken(json, 1234, out port) == null, "Another process's daemon token was accepted");
+                check(AntigravityClient.DaemonToken(json.Replace("fixture-token", "bad\\r\\nheader"), 30660, out port) == null, "Header injection accepted from daemon file");
+                check(AntigravityClient.DaemonToken("{\"pid\":30660,\"httpsPort\":99999,\"csrfToken\":\"x\"}", 30660, out port) == null, "Invalid port accepted");
+                check(AntigravityClient.DaemonToken("not json", 30660, out port) == null, "Malformed daemon file accepted");
+            });
+            run("Antigravity windows map one account each to their own row", () => {
+                var a = Connection(1); var b = Connection(2); var c = Connection(3);
+                AntigravityClient.ApplyUserStatus(a, Status("a@example.invalid")); AntigravityClient.ApplyUserStatus(b, Status("b@example.invalid")); AntigravityClient.ApplyUserStatus(c, Status("c@example.invalid"));
+                var found = new[] { a, b, c }; var claimed = new[] { b.Identity };
+                check(AntigravityClient.Pick(found, b.Identity, null, claimed) == b, "Pinned row did not get its own window");
+                check(AntigravityClient.Pick(found, "antigravity:gone", null, claimed) == null, "Pinned row borrowed another account's window");
+                check(AntigravityClient.Pick(found, null, c.Identity, claimed) == c, "Main row jumped away from its last account");
+                check(AntigravityClient.Pick(found, null, null, claimed) == a, "New main row took a pinned account");
+                check(AntigravityClient.Pick(found, null, "antigravity:gone", claimed) == null, "Main row swapped to another account while its own window is closed");
+                check(AntigravityClient.Pick(new[] { b }, null, null, claimed) == null, "Main row took the only, pinned window");
+            });
             run("Antigravity keeps four real quota windows separate", () => {
                 var result = AntigravityClient.ParseQuota(Summary(Group("Gemini Models", Bucket("weekly", "0.25") + "," + Bucket("5h", "0.75")) + "," + Group("Claude and GPT models", Bucket("weekly", "0.5") + "," + Bucket("5h", "1"))));
                 check(result.FiveHour == null && result.Weekly == null && result.CustomLanes.Count == 4, "Aggregate or missing quota lane");
